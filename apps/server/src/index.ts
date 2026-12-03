@@ -27,6 +27,15 @@ import { handleSync } from './handlers/sync'
 import { handleChat, handleReaction } from './handlers/chat'
 import { handleHostLock } from './handlers/host-lock'
 import { applyRateLimit, resetRateLimit } from './rate-limiter'
+import {
+  MAX_ROOMS_PER_WINDOW,
+  MAX_WS_UPGRADES_PER_WINDOW,
+  acquireWsSlot,
+  clientIp,
+  hitIpLimit,
+  isBlockedUserAgent,
+  releaseWsSlot,
+} from './ip-guard'
 
 const MEDIA_URL_MAX = 2048
 
@@ -259,6 +268,20 @@ export function createApp(options: CreateAppOptions = {}) {
   })
 
   app.post('/rooms', async (c) => {
+    // Limites por IP so valem em requisicao de rede real (o Bun passa o IP no bindings);
+    // chamadas diretas a app.request (testes) nao tem IP.
+    const ip = (c.env as { ip?: string } | undefined)?.ip
+    if (ip) {
+      if (isBlockedUserAgent(c.req.header('user-agent'))) {
+        return c.json({ error: 'Cliente nao permitido' }, 403)
+      }
+      const retryAfter = hitIpLimit('rooms', ip, MAX_ROOMS_PER_WINDOW, Date.now())
+      if (retryAfter > 0) {
+        c.header('Retry-After', String(retryAfter))
+        return c.json({ error: 'Muitas salas criadas. Tente novamente em instantes.' }, 429)
+      }
+    }
+
     const body = await c.req.json().catch(() => null)
     if (!body || !isValidMediaUrl(body.mediaUrl)) {
       return c.json({ error: 'mediaUrl invalida: deve ser string http/https com ate 2048 caracteres' }, 400)
@@ -327,6 +350,8 @@ interface WsData {
   roomId: string
   _handshakeDone?: boolean
   _userId?: string
+  /** IP que ocupa uma vaga de conexao aberta (liberada no close) */
+  _ip?: string
   /** Identificador unico da conexao para fins de rate limiting */
   _connId?: string
   /** Contador de frames invalidos (JSON malformado ou payload nao reconhecido) */
@@ -363,14 +388,29 @@ if (import.meta.main) {
     fetch(req, server) {
       const url = new URL(req.url)
 
+      const ip = clientIp(req.headers) ?? server.requestIP(req)?.address
+
       if (url.pathname.startsWith('/ws/')) {
+        if (ip) {
+          if (isBlockedUserAgent(req.headers.get('user-agent'))) {
+            return new Response('Cliente nao permitido', { status: 403 })
+          }
+          const retryAfter = hitIpLimit('ws', ip, MAX_WS_UPGRADES_PER_WINDOW, Date.now())
+          if (retryAfter > 0 || !acquireWsSlot(ip)) {
+            return new Response('Muitas conexoes', {
+              status: 429,
+              headers: { 'Retry-After': String(retryAfter || 30) },
+            })
+          }
+        }
         const roomId = url.pathname.replace('/ws/', '')
-        const upgraded = server.upgrade(req, { data: { roomId } })
+        const upgraded = server.upgrade(req, { data: { roomId, _ip: ip } })
         if (upgraded) return undefined
+        if (ip) releaseWsSlot(ip)
         return new Response('Upgrade falhou', { status: 500 })
       }
 
-      return app.fetch(req)
+      return app.fetch(req, { ip })
     },
     websocket: {
       // Limita o tamanho maximo de cada frame recebido a 64KB para
@@ -514,6 +554,7 @@ if (import.meta.main) {
       },
       close(ws) {
         const { roomId } = ws.data
+        if (ws.data._ip) releaseWsSlot(ws.data._ip)
         if (ws.data._handshakeDone && ws.data._userId) {
           leaveRoom(roomId, ws.data._userId)
           // Libera o contador de rate limiting da conexao encerrada

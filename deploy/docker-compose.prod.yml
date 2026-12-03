@@ -29,6 +29,8 @@ services:
     build:
       context: ..
       dockerfile: apps/server/Dockerfile.allinone
+      args:
+        - BUILD_ID=${BUILD_ID:-}
     container_name: openparty-server
     restart: unless-stopped
     # Porta NAO exposta ao host - o Traefik acessa via rede Docker interna.

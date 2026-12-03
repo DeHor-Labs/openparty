@@ -1,10 +1,23 @@
 // apps/web/vite.config.ts
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// Identificador de build opcional (variavel BUILD_ID no build). Sem ela, o HTML sai igual.
+const buildId = process.env.BUILD_ID
+const buildIdPlugin: Plugin = {
+  name: 'build-id',
+  transformIndexHtml: (html) =>
+    buildId && /^[0-9a-f]{10}$/.test(buildId)
+      ? html
+          .replace('<html', `<html data-b="${buildId}"`)
+          .replace('</head>', `<style>:root{--b:"${buildId}"}</style></head>`)
+      : html,
+}
+
 export default defineConfig({
   plugins: [
+    buildIdPlugin,
     react(),
     tailwindcss(),
   ],
