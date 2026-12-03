@@ -46,6 +46,8 @@ RUN pnpm --filter @openparty/protocol build
 
 # 2. Compila o frontend com Vite - sem VITE_SERVER_URL para single-origin:
 #    o cliente usara window.location.origin como base, sem necessidade de CORS.
+ARG BUILD_ID=
+ENV BUILD_ID=$BUILD_ID
 RUN pnpm --filter @openparty/web build
 
 # 3. Compila o servidor TypeScript

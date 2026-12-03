@@ -29,6 +29,8 @@ services:
     build:
       context: ..
       dockerfile: apps/server/Dockerfile.allinone
+      args:
+        - BUILD_ID=${BUILD_ID:-}
     container_name: openparty-server
     restart: unless-stopped
     # Porta NAO exposta ao host - o Traefik acessa via rede Docker interna.
@@ -39,6 +41,8 @@ services:
     environment:
       - PORT=3000
       - NODE_ENV=production
+      # Atras do Traefik: o IP do cliente vem do X-Forwarded-For anexado pelo proxy.
+      - TRUST_PROXY=1
       # CORS: restringir a origem exata do frontend em producao.
       # Para self-host sem CDN, manter o mesmo dominio.
       - ALLOWED_ORIGIN=${ALLOWED_ORIGIN:-https://openparty.dehor.com.br}
