@@ -388,7 +388,9 @@ if (import.meta.main) {
     fetch(req, server) {
       const url = new URL(req.url)
 
-      const ip = clientIp(req.headers) ?? server.requestIP(req)?.address
+      // Limites por IP so com proxy confiavel (TRUST_PROXY=1). Em self-host com a porta exposta
+      // direto, varios clientes podem chegar com o mesmo IP (NAT do Docker): nada muda.
+      const ip = clientIp(req.headers)
 
       if (url.pathname.startsWith('/ws/')) {
         if (ip) {

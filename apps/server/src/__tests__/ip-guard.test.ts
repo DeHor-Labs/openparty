@@ -31,8 +31,10 @@ describe('ip-guard', () => {
 
   it('usa o ultimo item do X-Forwarded-For (o que o proxy anexou)', () => {
     const h = new Headers({ 'x-forwarded-for': '6.6.6.6, 203.0.113.9' })
-    expect(clientIp(h)).toBe('203.0.113.9')
-    expect(clientIp(new Headers())).toBeUndefined()
+    expect(clientIp(h, true)).toBe('203.0.113.9')
+    expect(clientIp(new Headers(), true)).toBeUndefined()
+    // Sem proxy confiavel o cabecalho e ignorado: o cliente poderia forja-lo.
+    expect(clientIp(h, false)).toBeUndefined()
   })
 
   it('limita por IP, devolve Retry-After e reabre depois da janela', () => {
@@ -48,5 +50,18 @@ describe('ip-guard', () => {
     expect(acquireWsSlot('3.3.3.3')).toBe(false)
     releaseWsSlot('3.3.3.3')
     expect(acquireWsSlot('3.3.3.3')).toBe(true)
+  })
+})
+
+describe('mapa de contadores cheio', () => {
+  it('recusa chave nova em vez de apagar um contador ativo', async () => {
+    const { hitIpLimit, resetIpGuard, IP_WINDOW_MS } = await import('../ip-guard')
+    resetIpGuard()
+    const now = 1_000_000
+    for (let i = 0; i < 10_000; i++) hitIpLimit('rooms', `10.0.${i >> 8}.${i & 255}`, 30, now)
+    expect(hitIpLimit('rooms', '192.0.2.1', 30, now)).toBe(IP_WINDOW_MS / 1000)
+    // Passada a janela, os expirados saem e a chave nova entra.
+    expect(hitIpLimit('rooms', '192.0.2.1', 30, now + IP_WINDOW_MS)).toBe(0)
+    resetIpGuard()
   })
 })

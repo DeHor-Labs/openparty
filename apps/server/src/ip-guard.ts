@@ -24,11 +24,16 @@ export function isBlockedUserAgent(ua: string | null | undefined): boolean {
   return value === '' || SCRAPER_UA.test(value)
 }
 
+/** True quando o servidor roda atras de um proxy confiavel (TRUST_PROXY=1 no ambiente). */
+export const trustsProxy = (): boolean => process.env.TRUST_PROXY === '1'
+
 /**
  * IP do cliente atras do Traefik: ultimo item do X-Forwarded-For (o que o proxy anexou,
  * nao o que o cliente declarou), depois X-Real-Ip. undefined quando nao ha como saber.
+ * So vale com proxy confiavel: com a porta exposta direto, o cliente forjaria o cabecalho.
  */
-export function clientIp(headers: Headers): string | undefined {
+export function clientIp(headers: Headers, trustProxy = trustsProxy()): string | undefined {
+  if (!trustProxy) return undefined
   const xff = headers.get('x-forwarded-for')
   if (xff) {
     const last = xff.split(',').pop()?.trim()
@@ -50,7 +55,8 @@ export function hitIpLimit(bucket: string, ip: string, max: number, now: number)
   if (!entry || now >= entry.resetAt) {
     if (hits.size >= MAX_TRACKED_KEYS) {
       for (const [k, v] of hits) if (now >= v.resetAt) hits.delete(k)
-      if (hits.size >= MAX_TRACKED_KEYS) hits.delete(hits.keys().next().value as string)
+      // Mapa cheio so de contadores ativos: recusa a chave nova em vez de apagar um limite em vigor.
+      if (hits.size >= MAX_TRACKED_KEYS) return Math.ceil(IP_WINDOW_MS / 1000)
     }
     hits.set(key, { count: 1, resetAt: now + IP_WINDOW_MS })
     return 0
